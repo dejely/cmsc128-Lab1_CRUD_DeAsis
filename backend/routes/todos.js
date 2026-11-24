@@ -1,10 +1,6 @@
 const crypto = require("node:crypto");
 const { HttpError, todoBody, taskId, objectBody } = require("../validation");
 
-function registerTodoRoutes(app, { db, requireAuth }) {
-const PRIORITIES = new Set(["Low", "Medium", "High"]);
-const CATEGORIES = new Set(["School", "Personal", "Others"]);
-
 function toApiTodo(row) {
   return {
     id: row.id,
@@ -21,118 +17,192 @@ function toApiTodo(row) {
   };
 }
 
-function listTodos(userId, includeDeleted = false) {
-  return db
-    .prepare(`
-      SELECT
-        id, title, completed, due_date, priority, category,
-        client_id, created_at, updated_at, version, deleted_at
-      FROM todos
-      WHERE user_id = ? AND (? OR deleted_at IS NULL)
-      ORDER BY updated_at DESC, id DESC
-    `)
-    .all(userId, includeDeleted ? 1 : 0)
-    .map(toApiTodo);
-}
+function registerTodoRoutes(app, { db, requireAuth }) {
+  const columns = "id, title, completed, due_date, priority, category, client_id, created_at, updated_at, version, deleted_at";
+  const listByOwner = db.prepare(`
+    SELECT ${columns}
+    FROM todos
+    WHERE user_id = ? AND (? OR deleted_at IS NULL)
+    ORDER BY updated_at DESC, id DESC
+  `);
+  const findById = db.prepare(`SELECT ${columns} FROM todos WHERE id = ? AND user_id = ?`);
+  const findByClientId = db.prepare(`SELECT ${columns} FROM todos WHERE user_id = ? AND client_id = ?`);
+  const insertTodo = db.prepare(`
+    INSERT INTO todos (
+      user_id, title, completed, due_date, priority, category,
+      client_id, created_at, updated_at, version, deleted_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+    RETURNING ${columns}
+  `);
+  const deleteTodo = db.prepare(`
+    UPDATE todos
+    SET deleted_at = ?, updated_at = ?, version = version + 1
+    WHERE id = ? AND user_id = ?
+    RETURNING ${columns}
+  `);
+  const updateTodo = db.prepare(`
+    UPDATE todos
+    SET title = ?, completed = ?, due_date = ?, priority = ?, category = ?,
+        updated_at = ?, version = version + 1, deleted_at = NULL
+    WHERE id = ? AND user_id = ?
+    RETURNING ${columns}
+  `);
+  const insertOperation = db.prepare(`
+    INSERT INTO sync_operations (user_id, operation_id, result_json) VALUES (?, ?, ?)
+  `);
+  const findOperation = db.prepare(`
+    SELECT result_json FROM sync_operations WHERE user_id = ? AND operation_id = ?
+  `);
 
-function validateTodoPayload(payload) {
-  try {
-    objectBody(payload, ["title", "completed", "dueDate", "priority", "category", "clientId"]);
-    const { clientId, ...fields } = payload;
-    todoBody(fields);
-    return null;
-  } catch (error) { return error.message; }
-}
-
-function normalizeUpdatedAt(value) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString();
-}
-
-function saveOperationResult(userId, operationId, result) {
-  db.prepare(`
-    INSERT INTO sync_operations (user_id, operation_id, result_json)
-    VALUES (?, ?, ?)
-  `).run(userId, operationId, JSON.stringify(result));
-}
-
-function getSavedOperation(userId, operationId) {
-  const row = db.prepare(`
-    SELECT result_json
-    FROM sync_operations
-    WHERE user_id = ? AND operation_id = ?
-  `).get(userId, operationId);
-
-  return row ? JSON.parse(row.result_json) : null;
-}
-
-function applyOperation(userId, operation) {
-  const { operationId, type, serverId, payload, updatedAt } = operation || {};
-
-  if (!operationId || typeof operationId !== "string") {
-    return { ok: false, error: "operationId is required." };
+  function validateTodoPayload(payload) {
+    try {
+      objectBody(payload, ["title", "completed", "dueDate", "priority", "category", "clientId"]);
+      const { clientId, ...fields } = payload;
+      todoBody(fields);
+      return null;
+    } catch (error) { return error.message; }
   }
 
-  const normalizedUpdatedAt = normalizeUpdatedAt(updatedAt);
-  if (!normalizedUpdatedAt) {
-    return { ok: false, error: "updatedAt must be a valid ISO timestamp." };
+  function normalizeUpdatedAt(value) {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.toISOString();
   }
 
-  const saved = getSavedOperation(userId, operationId);
-  if (saved) return saved;
+  function saveOperationResult(userId, operationId, result) {
+    insertOperation.run(userId, operationId, JSON.stringify(result));
+  }
 
-  if (type === "create") {
-    const validationError = validateTodoPayload(payload);
-    if (validationError) return { ok: false, error: validationError };
+  function getSavedOperation(userId, operationId) {
+    const row = findOperation.get(userId, operationId);
+    return row ? JSON.parse(row.result_json) : null;
+  }
 
-    const clientId = String(payload.clientId || "");
-    if (!clientId) {
-      return { ok: false, error: "clientId is required for create operations." };
+  function applyOperation(userId, operation, loadedTodo) {
+    const { operationId, type, serverId, payload, updatedAt } = operation || {};
+
+    if (!operationId || typeof operationId !== "string") {
+      return { ok: false, error: "operationId is required." };
     }
 
-    const existing = db.prepare(`
-      SELECT id, title, completed, due_date, priority, category,
-             client_id, created_at, updated_at, version, deleted_at
-      FROM todos
-      WHERE user_id = ? AND client_id = ?
-    `).get(userId, clientId);
+    const normalizedUpdatedAt = normalizeUpdatedAt(updatedAt);
+    if (!normalizedUpdatedAt) {
+      return { ok: false, error: "updatedAt must be a valid ISO timestamp." };
+    }
 
-    if (existing) {
+    const saved = getSavedOperation(userId, operationId);
+    if (saved) return saved;
+
+    if (type === "create") {
+      const validationError = validateTodoPayload(payload);
+      if (validationError) return { ok: false, error: validationError };
+
+      const clientId = String(payload.clientId || "");
+      if (!clientId) {
+        return { ok: false, error: "clientId is required for create operations." };
+      }
+
+      const existing = findByClientId.get(userId, clientId);
+
+      if (existing) {
+        const result = {
+          ok: true,
+          operationId,
+          applied: false,
+          conflict: false,
+          todo: toApiTodo(existing),
+        };
+        saveOperationResult(userId, operationId, result);
+        return result;
+      }
+
+      const row = insertTodo.get(
+        userId,
+        payload.title.trim(),
+        payload.completed ? 1 : 0,
+        payload.dueDate ?? null,
+        payload.priority,
+        payload.category,
+        clientId,
+        normalizedUpdatedAt,
+        normalizedUpdatedAt,
+      );
+
       const result = {
         ok: true,
         operationId,
-        applied: false,
+        applied: true,
         conflict: false,
-        todo: toApiTodo(existing),
+        todo: toApiTodo(row),
       };
       saveOperationResult(userId, operationId, result);
       return result;
     }
 
-    const created = db.prepare(`
-      INSERT INTO todos (
-        user_id, title, completed, due_date, priority, category,
-        client_id, created_at, updated_at, version, deleted_at
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
-    `).run(
-      userId,
-      payload.title.trim(),
-      payload.completed ? 1 : 0,
-      payload.dueDate ?? null,
-      payload.priority,
-      payload.category,
-      clientId,
-      normalizedUpdatedAt,
-      normalizedUpdatedAt,
-    );
+    if (type !== "update" && type !== "delete") {
+      return { ok: false, error: "Unsupported sync operation." };
+    }
 
-    const row = db.prepare(`
-      SELECT id, title, completed, due_date, priority, category,
-             client_id, created_at, updated_at, version, deleted_at
-      FROM todos WHERE id = ? AND user_id = ?
-    `).get(created.lastInsertRowid, userId);
+    if (!Number.isInteger(Number(serverId))) {
+      return {
+        ok: true,
+        operationId,
+        applied: false,
+        conflict: false,
+        gone: true,
+        todo: null,
+      };
+    }
+
+    const current = loadedTodo ?? findById.get(Number(serverId), userId);
+    if (!current) {
+      const result = {
+        ok: true,
+        operationId,
+        applied: false,
+        conflict: false,
+        gone: true,
+        todo: null,
+      };
+      saveOperationResult(userId, operationId, result);
+      return result;
+    }
+
+    // Deterministic last-write-wins: the later stored timestamp wins.
+    // The timestamp is supplied by the client for offline edits and stored
+    // unchanged on the server, allowing delayed offline writes to be ordered.
+    if (new Date(normalizedUpdatedAt).getTime() <= new Date(current.updated_at).getTime()) {
+      const result = {
+        ok: true,
+        operationId,
+        applied: false,
+        conflict: true,
+        todo: toApiTodo(current),
+      };
+      saveOperationResult(userId, operationId, result);
+      return result;
+    }
+
+    let row;
+    if (type === "delete") {
+      row = deleteTodo.get(normalizedUpdatedAt, normalizedUpdatedAt, current.id, userId);
+    } else {
+      const validationError = validateTodoPayload(payload);
+      if (validationError) return { ok: false, error: validationError };
+
+      row = updateTodo.get(
+        payload.title.trim(),
+        payload.completed ? 1 : 0,
+        payload.dueDate ?? null,
+        payload.priority,
+        payload.category,
+        normalizedUpdatedAt,
+        current.id,
+        userId,
+      );
+    }
+
 
     const result = {
       ok: true,
@@ -145,110 +215,8 @@ function applyOperation(userId, operation) {
     return result;
   }
 
-  if (type !== "update" && type !== "delete") {
-    return { ok: false, error: "Unsupported sync operation." };
-  }
-
-  if (!Number.isInteger(Number(serverId))) {
-    return {
-      ok: true,
-      operationId,
-      applied: false,
-      conflict: false,
-      gone: true,
-      todo: null,
-    };
-  }
-
-  const current = db.prepare(`
-    SELECT id, title, completed, due_date, priority, category,
-           client_id, created_at, updated_at, version, deleted_at
-    FROM todos
-    WHERE id = ? AND user_id = ?
-  `).get(Number(serverId), userId);
-
-  if (!current) {
-    const result = {
-      ok: true,
-      operationId,
-      applied: false,
-      conflict: false,
-      gone: true,
-      todo: null,
-    };
-    saveOperationResult(userId, operationId, result);
-    return result;
-  }
-
-  // Deterministic last-write-wins: the later stored timestamp wins.
-  // The timestamp is supplied by the client for offline edits and stored
-  // unchanged on the server, allowing delayed offline writes to be ordered.
-  if (new Date(normalizedUpdatedAt).getTime() <= new Date(current.updated_at).getTime()) {
-    const result = {
-      ok: true,
-      operationId,
-      applied: false,
-      conflict: true,
-      todo: toApiTodo(current),
-    };
-    saveOperationResult(userId, operationId, result);
-    return result;
-  }
-
-  if (type === "delete") {
-    db.prepare(`
-      UPDATE todos
-      SET deleted_at = ?,
-          updated_at = ?,
-          version = version + 1
-      WHERE id = ? AND user_id = ?
-    `).run(normalizedUpdatedAt, normalizedUpdatedAt, current.id, userId);
-  } else {
-    const validationError = validateTodoPayload(payload);
-    if (validationError) return { ok: false, error: validationError };
-
-    db.prepare(`
-      UPDATE todos
-      SET title = ?,
-          completed = ?,
-          due_date = ?,
-          priority = ?,
-          category = ?,
-          updated_at = ?,
-          version = version + 1,
-          deleted_at = NULL
-      WHERE id = ? AND user_id = ?
-    `).run(
-      payload.title.trim(),
-      payload.completed ? 1 : 0,
-      payload.dueDate ?? null,
-      payload.priority,
-      payload.category,
-      normalizedUpdatedAt,
-      current.id,
-      userId,
-    );
-  }
-
-  const row = db.prepare(`
-    SELECT id, title, completed, due_date, priority, category,
-           client_id, created_at, updated_at, version, deleted_at
-    FROM todos WHERE id = ? AND user_id = ?
-  `).get(current.id, userId);
-
-  const result = {
-    ok: true,
-    operationId,
-    applied: true,
-    conflict: false,
-    todo: toApiTodo(row),
-  };
-  saveOperationResult(userId, operationId, result);
-  return result;
-}
-
   app.get("/todos", requireAuth, (req, res) => {
-    res.json({ todos: listTodos(req.userId) });
+    res.json({ todos: listByOwner.all(req.userId, 0).map(toApiTodo) });
   });
 
   app.post("/todos/sync", requireAuth, (req, res, next) => {
@@ -273,7 +241,7 @@ function applyOperation(userId, operation) {
       const hasErrors = results.some((result) => !result.ok);
       return res.status(hasErrors ? 207 : 200).json({
         results,
-        todos: listTodos(req.userId, true),
+        todos: listByOwner.all(req.userId, 1).map(toApiTodo),
       });
     } catch (error) {
       return next(error);
@@ -320,34 +288,28 @@ function applyOperation(userId, operation) {
       objectBody(req.body, ["title", "completed", "dueDate", "priority", "category", "updatedAt"]);
       const { updatedAt: suppliedUpdatedAt, ...patch } = req.body;
       todoBody(patch, true);
-      const current = db.prepare(`
-        SELECT id, title, completed, due_date, priority, category,
-               client_id, created_at, updated_at, version, deleted_at
-        FROM todos
-        WHERE id = ? AND user_id = ?
-      `).get(id, req.userId);
+      const current = findById.get(id, req.userId);
 
       if (!current || current.deleted_at) {
         return res.status(404).json({ error: "Todo not found." });
       }
 
-      const body = req.body || {};
       const payload = {
-        title: body.title ?? current.title,
-        completed: body.completed ?? current.completed,
-        dueDate: Object.hasOwn(body, "dueDate") ? body.dueDate : current.due_date,
-        priority: body.priority ?? current.priority,
-        category: body.category ?? current.category,
+        title: patch.title ?? current.title,
+        completed: patch.completed ?? current.completed,
+        dueDate: Object.hasOwn(patch, "dueDate") ? patch.dueDate : current.due_date,
+        priority: patch.priority ?? current.priority,
+        category: patch.category ?? current.category,
         clientId: current.client_id,
       };
 
       const result = applyOperation(req.userId, {
         operationId: crypto.randomUUID(),
         type: "update",
-        serverId: Number(req.params.id),
+        serverId: id,
         payload,
         updatedAt: suppliedUpdatedAt || new Date(Math.max(Date.now(), Date.parse(current.updated_at) + 1)).toISOString(),
-      });
+      }, current);
 
       if (!result.ok) return res.status(400).json({ error: result.error });
 
@@ -363,15 +325,15 @@ function applyOperation(userId, operation) {
   app.delete("/todos/:id", requireAuth, (req, res, next) => {
     try {
       const id = taskId(req.params.id);
-      const current = db.prepare("SELECT updated_at FROM todos WHERE id = ? AND user_id = ? AND deleted_at IS NULL").get(id, req.userId);
-      if (!current) throw new HttpError(404, "Task not found");
+      const current = findById.get(id, req.userId);
+      if (!current || current.deleted_at) throw new HttpError(404, "Task not found");
       const result = applyOperation(req.userId, {
         operationId: crypto.randomUUID(),
         type: "delete",
-        serverId: Number(req.params.id),
+        serverId: id,
         payload: {},
         updatedAt: new Date(Math.max(Date.now(), Date.parse(current.updated_at) + 1)).toISOString(),
-      });
+      }, current);
 
       if (!result.ok) return res.status(400).json({ error: result.error });
       if (result.gone) return res.status(404).json({ error: "Todo not found." });
