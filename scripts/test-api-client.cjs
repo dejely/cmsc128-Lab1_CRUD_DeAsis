@@ -17,7 +17,7 @@ function client(fetch, url = "http://localhost:3000/") {
   vm.runInNewContext(outputText, {
     exports,
     require(name) {
-      assert.equal(name, "expo-secure-store");
+      assert.equal(name, "./token-storage");
       return {
         getItemAsync: async key => storage.get(key) || null,
         setItemAsync: async (key, value) => { storage.set(key, value); },

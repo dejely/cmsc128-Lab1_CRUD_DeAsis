@@ -4,26 +4,24 @@ import { styles } from "@/styles/home.styles";
 import { Link, Redirect, useRouter } from "expo-router";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 
 export default function Login() {
   const router = useRouter();
-  const { user, loading, signInWithCredentials } = useAuth();
+  const { user, loading, restoreError, signInWithCredentials } = useAuth();
 
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-
+  const [submitting, setSubmitting] = useState(false);
   if (loading) {
-    return null;
+    return <ActivityIndicator accessibilityLabel="Restoring session" />;
   }
 
   if (user) {
@@ -31,6 +29,7 @@ export default function Login() {
   }
 
   const handleLogin = async () => {
+    if (submitting) return;
     const trimmedIdentifier = identifier.trim();
 
     if (!trimmedIdentifier || !password) {
@@ -38,6 +37,7 @@ export default function Login() {
       return;
     }
 
+    setSubmitting(true);
     try {
       setError("");
       await signInWithCredentials(trimmedIdentifier, password);
@@ -46,20 +46,21 @@ export default function Login() {
       router.replace("/");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Login failed.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <ThemedView style={styles.container}>
-      <View
-        style={[
-          styles.taskWrapper,
-          styles.taskFields,
-          isLandscape && styles.landscapeWrapper,
-        ]}
-      >
+      <View style={[styles.taskWrapper, styles.taskFields, styles.accountForm]}>
+        <Text accessibilityRole="header" style={styles.title}>Login</Text>
+
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Username or Email"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Username or Email"
           value={identifier}
           onChangeText={setIdentifier}
@@ -68,20 +69,29 @@ export default function Login() {
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Password"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Password"
           secureTextEntry
           value={password}
           onChangeText={setPassword}
         />
 
-        {error ? (
-          <Text accessibilityRole="alert" style={{ color: "#B91C1C" }}>
-            {error}
+        {error || restoreError ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error || restoreError}
           </Text>
         ) : null}
 
-        <Pressable style={styles.button} onPress={handleLogin}>
-          <Text style={styles.buttonText}>Login</Text>
+        <Pressable
+          style={[styles.button, (submitting) && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityState={{ busy: submitting, disabled: submitting }}
+          disabled={submitting}
+          onPress={handleLogin}
+        >
+          <Text style={styles.buttonText}>{submitting ? "Logging in…" : "Login"}</Text>
         </Pressable>
 
         <Link href="/forgot-password" asChild>

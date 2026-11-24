@@ -4,11 +4,11 @@ import { styles } from "@/styles/home.styles";
 import { Link, Redirect, useRouter } from "expo-router";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 
 export default function Signup() {
@@ -20,17 +20,16 @@ export default function Signup() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
 
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-
+  const [submitting, setSubmitting] = useState(false);
   if (loading) {
-    return null;
+    return <ActivityIndicator accessibilityLabel="Restoring session" />;
   }
 
   if (user) {
     return <Redirect href="/" />;
   }
   const handleSignup = async () => {
+    if (submitting) return;
     const trimmedUsername = username.trim();
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -39,6 +38,7 @@ export default function Signup() {
       return;
     }
 
+    setSubmitting(true);
     try {
       setError("");
       await registerAccount(trimmedUsername, normalizedEmail, password);
@@ -48,20 +48,21 @@ export default function Signup() {
       router.replace("/");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Registration failed.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <ThemedView style={styles.container}>
-      <View
-        style={[
-          styles.taskWrapper,
-          styles.taskFields,
-          isLandscape && styles.landscapeWrapper,
-        ]}
-      >
+      <View style={[styles.taskWrapper, styles.taskFields, styles.accountForm]}>
+        <Text accessibilityRole="header" style={styles.title}>Sign Up</Text>
+
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Username"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Username"
           value={username}
           onChangeText={setUsername}
@@ -70,6 +71,9 @@ export default function Signup() {
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Password (8+ characters)"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Password (8+ characters)"
           secureTextEntry
           value={password}
@@ -78,6 +82,9 @@ export default function Signup() {
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Email"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Email"
           value={email}
           onChangeText={setEmail}
@@ -86,13 +93,19 @@ export default function Signup() {
         />
 
         {error ? (
-          <Text accessibilityRole="alert" style={{ color: "#B91C1C" }}>
+          <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         ) : null}
 
-        <Pressable style={styles.button} onPress={handleSignup}>
-          <Text style={styles.buttonText}>Sign Up</Text>
+        <Pressable
+          style={[styles.button, (submitting) && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityState={{ busy: submitting, disabled: submitting }}
+          disabled={submitting}
+          onPress={handleSignup}
+        >
+          <Text style={styles.buttonText}>{submitting ? "Creating account…" : "Sign Up"}</Text>
         </Pressable>
 
         <Link href="/(tabs)/login" asChild>
