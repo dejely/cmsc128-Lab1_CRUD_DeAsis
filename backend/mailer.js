@@ -32,7 +32,11 @@ async function sendResetEmail({ to, username, rawToken, expiresAt }) {
     );
   }
 
-  const resetUrl = `${RESET_SCHEME}://reset-password?token=${encodeURIComponent(rawToken)}`;
+  const webBase = process.env.RESET_WEB_BASE_URL || process.env.RENDER_EXTERNAL_URL;
+  const resetUrl = webBase
+    ? new URL("reset-password", `${webBase.replace(/\/+$/, "")}/`)
+    : new URL(`${RESET_SCHEME}://reset-password`);
+  resetUrl.searchParams.set("token", rawToken);
 
   await transporter.sendMail({
     from: process.env.SMTP_FROM,
@@ -45,7 +49,7 @@ async function sendResetEmail({ to, username, rawToken, expiresAt }) {
     html:
       `<p>Hi ${escapeHtml(username)},</p>` +
       `<p>Use the link below to reset your password:</p>` +
-      `<p><a href="${escapeHtml(resetUrl)}">Reset password</a></p>` +
+      `<p><a href="${escapeHtml(resetUrl.href)}">Reset password</a></p>` +
       `<p>This link expires at ${escapeHtml(expiresAt)} and can only be used once.</p>`,
   });
 }

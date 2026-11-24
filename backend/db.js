@@ -58,8 +58,6 @@ function openDatabase(filename) {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
-
-
       CREATE TABLE IF NOT EXISTS password_reset_tokens (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL,
@@ -95,7 +93,7 @@ function openDatabase(filename) {
     }
 
     for (const [column, definition, updateSql] of [
-      ["due_date", "TEXT", "UPDATE todos SET due_date = NULL WHERE due_date IS NULL"],
+      ["due_date", "TEXT", null],
       [
         "priority",
         "TEXT",

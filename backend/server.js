@@ -16,7 +16,10 @@ if (!jwtSecret || Buffer.byteLength(jwtSecret) < 32) {
 }
 const db = openDatabase(path.resolve(__dirname, process.env.DB_PATH || "data.sqlite"));
 const { sendResetEmail } = require("./mailer");
-const app = createApp({ db, jwtSecret, origins: process.env.CORS_ORIGINS, sendResetEmail });
+const api = createApp({ db, jwtSecret, origins: process.env.CORS_ORIGINS, sendResetEmail });
+const app = process.env.WEB_DIST_DIR
+  ? require("./web").serveWeb(api, path.resolve(__dirname, process.env.WEB_DIST_DIR))
+  : api;
 const server = app.listen(port, "0.0.0.0", () => {
   console.log(`Server running on port ${port}`);
 });

@@ -8,7 +8,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 
 export default function ForgotPassword() {
@@ -16,10 +15,10 @@ export default function ForgotPassword() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-
+  const [submitting, setSubmitting] = useState(false);
   const handleRequest = async () => {
+    if (submitting) return;
+    setSubmitting(true);
     try {
       setError("");
       setMessage("");
@@ -30,23 +29,22 @@ export default function ForgotPassword() {
       setEmail("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to request a reset.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <ThemedView style={styles.container}>
-      <View
-        style={[
-          styles.taskWrapper,
-          styles.taskFields,
-          isLandscape && styles.landscapeWrapper,
-        ]}
-      >
-        <Text style={styles.title}>Reset Password</Text>
-        <Text>Enter the email associated with your account.</Text>
+      <View style={[styles.taskWrapper, styles.taskFields, styles.accountForm]}>
+        <Text accessibilityRole="header" style={styles.title}>Reset Password</Text>
+        <Text style={styles.taskDetails}>Enter the email associated with your account.</Text>
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Email"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Email"
           value={email}
           onChangeText={setEmail}
@@ -55,16 +53,22 @@ export default function ForgotPassword() {
         />
 
         {message ? (
-          <Text style={{ color: "#166534" }}>{message}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.success}>{message}</Text>
         ) : null}
         {error ? (
-          <Text accessibilityRole="alert" style={{ color: "#B91C1C" }}>
+          <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         ) : null}
 
-        <Pressable style={styles.button} onPress={handleRequest}>
-          <Text style={styles.buttonText}>Send Reset Link</Text>
+        <Pressable
+          style={[styles.button, (submitting) && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityState={{ busy: submitting, disabled: submitting }}
+          disabled={submitting}
+          onPress={handleRequest}
+        >
+          <Text style={styles.buttonText}>{submitting ? "Sending…" : "Send Reset Link"}</Text>
         </Pressable>
 
         <Link href="/login" asChild>

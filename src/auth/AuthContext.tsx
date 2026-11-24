@@ -1,4 +1,3 @@
-import NetInfo from "@react-native-community/netinfo";
 import { usePathname, useRouter } from "expo-router";
 import {
   createContext,
@@ -27,13 +26,15 @@ import {
   getSignedInUser,
   saveSignedInUser,
   setActiveAccount,
-} from "@/db/database";
-import { syncNow } from "@/db/sync";
+  onReconnect,
+  syncNow,
+} from "@/db/account";
 import type { PropsWithChildren } from "react";
 
 type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
+  restoreError: string | null;
   signInWithCredentials: (
     identifier: string,
     password: string,
@@ -55,6 +56,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const pathname = usePathname();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const establishLocalAccount = async (nextUser: AuthUser) => {
     await setActiveAccount(nextUser.id);
@@ -65,6 +67,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     await saveSignedInUser(nextUser);
     await establishLocalAccount(nextUser);
     setUser(nextUser);
+    setRestoreError(null);
 
     // Sync only rows already owned by this account; legacy unowned rows are
     // never assigned to whichever user happens to sign in next.
@@ -106,12 +109,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
             await establishLocalAccount(cachedUser);
             setUser(cachedUser);
           } else if (!cancelled) {
+            setRestoreError("Could not restore your session. Refresh to retry, or log in.");
             setUser(null);
           }
         }
-      } catch (error) {
-        console.error("Failed to restore authentication:", error);
-        if (!cancelled) setUser(null);
+      } catch {
+        if (!cancelled) {
+          setRestoreError("Could not restore your session. Refresh to retry, or log in.");
+          setUser(null);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -126,13 +132,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!user) return;
 
-    const unsubscribe = NetInfo.addEventListener((state) => {
-      if (state.isConnected) {
-        void syncNow();
-      }
-    });
-
-    return unsubscribe;
+    return onReconnect(() => { void syncNow(); });
   }, [user?.id]);
 
   useEffect(() => subscribeToUnauthorized(() => {
@@ -146,6 +146,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     () => ({
       user,
       loading,
+      restoreError,
 
       async signInWithCredentials(identifier, password) {
         const response = await login(identifier, password);
@@ -198,7 +199,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }
       },
     }),
-    [loading, pathname, router, user],
+    [loading, pathname, restoreError, router, user],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

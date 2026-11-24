@@ -1,18 +1,16 @@
 import { ThemedView } from "@/components/themed-view";
 import { confirmPasswordReset } from "@/services/api";
 import { styles } from "@/styles/home.styles";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Link, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
   Pressable,
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 
 export default function ResetPassword() {
-  const router = useRouter();
   const params = useLocalSearchParams<{ token?: string }>();
   const token = typeof params.token === "string" ? params.token : "";
 
@@ -21,10 +19,9 @@ export default function ResetPassword() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-
+  const [submitting, setSubmitting] = useState(false);
   const handleReset = async () => {
+    if (submitting || message) return;
     if (!token) {
       setError("The reset link is missing its token.");
       return;
@@ -40,6 +37,7 @@ export default function ResetPassword() {
       return;
     }
 
+    setSubmitting(true);
     try {
       setError("");
       const response = await confirmPasswordReset(token, password);
@@ -48,22 +46,21 @@ export default function ResetPassword() {
       setConfirmPassword("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Password reset failed.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <ThemedView style={styles.container}>
-      <View
-        style={[
-          styles.taskWrapper,
-          styles.taskFields,
-          isLandscape && styles.landscapeWrapper,
-        ]}
-      >
-        <Text style={styles.title}>Choose a New Password</Text>
+      <View style={[styles.taskWrapper, styles.taskFields, styles.accountForm]}>
+        <Text accessibilityRole="header" style={styles.title}>Choose a New Password</Text>
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="New password"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="New password"
           secureTextEntry
           value={password}
@@ -72,6 +69,9 @@ export default function ResetPassword() {
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Confirm new password"
+          editable={!submitting}
+          placeholderTextColor="#566274"
           placeholder="Confirm new password"
           secureTextEntry
           value={confirmPassword}
@@ -79,26 +79,29 @@ export default function ResetPassword() {
         />
 
         {message ? (
-          <Text style={{ color: "#166534" }}>{message}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.success}>{message}</Text>
         ) : null}
         {error ? (
-          <Text accessibilityRole="alert" style={{ color: "#B91C1C" }}>
+          <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         ) : null}
 
-        <Pressable style={styles.button} onPress={handleReset}>
-          <Text style={styles.buttonText}>Reset Password</Text>
+        <Pressable
+          style={[styles.button, (submitting || !!message) && styles.disabled]}
+          accessibilityRole="button"
+          accessibilityState={{ busy: submitting, disabled: submitting || !!message }}
+          disabled={submitting || !!message}
+          onPress={handleReset}
+        >
+          <Text style={styles.buttonText}>{submitting ? "Resetting…" : "Reset Password"}</Text>
         </Pressable>
 
-        {message ? (
-          <Pressable
-            style={styles.accountLoginButton}
-            onPress={() => router.replace("/login")}
-          >
+        <Link href="/login" asChild>
+          <Pressable style={styles.accountLoginButton}>
             <Text style={styles.accountLoginButtonText}>Back to Login</Text>
           </Pressable>
-        ) : null}
+        </Link>
       </View>
     </ThemedView>
   );

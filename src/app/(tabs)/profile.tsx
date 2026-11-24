@@ -3,12 +3,11 @@ import { useAuth } from "@/auth/AuthContext";
 import { styles } from "@/styles/home.styles";
 import { useEffect, useState } from "react";
 import {
-  Alert,
+  ActivityIndicator,
   Pressable,
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { Redirect } from "expo-router";
 
@@ -16,10 +15,9 @@ export default function Profile() {
   const { user, loading, updateProfile, signOut } = useAuth();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
+  const [pending, setPending] = useState<"save" | "logout" | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (user) {
@@ -28,45 +26,56 @@ export default function Profile() {
     }
   }, [user]);
 
-  if (loading) return null;
+  if (loading) return <ActivityIndicator accessibilityLabel="Restoring session" />;
   if (!user) return <Redirect href="/login" />;
 
   const handleSave = async () => {
+    if (pending) return;
+    setMessage("");
+    setError("");
     const nextUsername = username.trim();
     const nextEmail = email.trim().toLowerCase();
 
     if (!nextUsername || !nextEmail) {
-      Alert.alert("Profile", "Username and email are required.");
+      setError("Username and email are required.");
       return;
     }
 
     try {
-      setSaving(true);
+      setPending("save");
       await updateProfile(nextUsername, nextEmail);
-      Alert.alert("Profile updated", "Your changes were saved.");
+      setMessage("Your changes were saved.");
     } catch (e) {
-      Alert.alert(
-        "Update failed",
-        e instanceof Error ? e.message : "Unable to update your profile.",
-      );
+      setError(e instanceof Error ? e.message : "Unable to update your profile.");
     } finally {
-      setSaving(false);
+      setPending(null);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (pending) return;
+    setPending("logout");
+    setMessage("");
+    setError("");
+    try {
+      await signOut();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to log out. Try again.");
+    } finally {
+      setPending(null);
     }
   };
 
   return (
     <ThemedView style={styles.container}>
-      <View
-        style={[
-          styles.taskWrapper,
-          styles.taskFields,
-          isLandscape && styles.landscapeWrapper,
-        ]}
-      >
-        <Text style={styles.title}>Profile</Text>
+      <View style={[styles.taskWrapper, styles.taskFields, styles.accountForm]}>
+        <Text accessibilityRole="header" style={styles.title}>Profile</Text>
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Username"
+          editable={!pending}
+          placeholderTextColor="#566274"
           placeholder="Username"
           value={username}
           onChangeText={setUsername}
@@ -75,6 +84,9 @@ export default function Profile() {
 
         <TextInput
           style={styles.fieldInput}
+          accessibilityLabel="Email"
+          editable={!pending}
+          placeholderTextColor="#566274"
           placeholder="Email"
           value={email}
           onChangeText={setEmail}
@@ -82,23 +94,26 @@ export default function Profile() {
           keyboardType="email-address"
         />
 
+        {message ? <Text accessibilityLiveRegion="polite" style={styles.success}>{message}</Text> : null}
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <Pressable
-          style={[styles.button, saving && { opacity: 0.6 }]}
+          style={[styles.button, !!pending && styles.disabled]}
+          accessibilityRole="button"
           onPress={handleSave}
-          disabled={saving}
+          disabled={!!pending}
         >
           <Text style={styles.buttonText}>
-            {saving ? "Saving..." : "Save Changes"}
+            {pending === "save" ? "Saving…" : "Save Changes"}
           </Text>
         </Pressable>
 
         <Pressable
           style={styles.accountLoginButton}
-          onPress={() => {
-            void signOut().catch(error => Alert.alert("Sign out failed", error instanceof Error ? error.message : "Please try again"));
-          }}
+          accessibilityRole="button"
+          disabled={!!pending}
+          onPress={handleLogout}
         >
-          <Text style={styles.accountLoginButtonText}>Log out</Text>
+          <Text style={styles.accountLoginButtonText}>{pending === "logout" ? "Logging out…" : "Log out"}</Text>
         </Pressable>
       </View>
     </ThemedView>

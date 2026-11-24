@@ -1,6 +1,5 @@
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "./token-storage";
 
-declare const process: { env: { EXPO_PUBLIC_API_BASE_URL?: string } };
 const API_BASE_URL = (process.env.EXPO_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
 const TOKEN_KEY = "cmsc128-auth-token";
 const unauthorizedListeners = new Set<() => void>();
