@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: cmsc128-lab4-todo
+    runtime: node
+    region: singapore
+    plan: starter
+    numInstances: 1
+    buildCommand: npm ci --include=dev && npm ci --prefix backend --omit=dev && EXPO_PUBLIC_API_BASE_URL=/api npm run web:build
+    startCommand: npm start --prefix backend
+    healthCheckPath: /api/
+    disk:
+      name: todo-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.2
+      - key: DB_PATH
+        value: /var/data/todo.sqlite
+      - key: WEB_DIST_DIR
+        value: ../dist
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
