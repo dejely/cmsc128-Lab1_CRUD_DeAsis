@@ -82,14 +82,17 @@ Connect the phone and development machine to the same Wi-Fi. Open `http://<devel
 
 The [Render Blueprint](render.yaml) configures one Express service with a persistent SQLite disk. For pre-merge verification, create the Blueprint against `act4-refactor` in the Render Dashboard. The Blueprint generates the JWT secret. Enter the SMTP credentials for your verified sender in the dashboard. Use port 587 with STARTTLS. The service hosts the reset page and the API at `https://<render-service>.onrender.com/api`. After merging, point the existing service to `main` and keep the same disk attached.
 
-Link the repository to your Expo project with `eas init` if needed. Set the build URL and create a signed internal-distribution APK:
+Sign in to Expo and link the repository to your Expo project with `eas init` if needed. Open the hosted `/api/` URL and confirm it returns `{"status":"ok"}`. Set that base URL in the EAS `production` environment, then build the release APK:
 
 ```bash
-eas env:set preview --name EXPO_PUBLIC_API_BASE_URL --value https://<render-service>.onrender.com/api --visibility plaintext
-eas build --platform android --profile preview
+eas login
+eas env:set production --name EXPO_PUBLIC_API_BASE_URL --value https://YOUR-RENDER-SERVICE.onrender.com/api --visibility plaintext
+eas build --platform android --profile production
 ```
 
-Download the build's APK from Expo and upload it to Google Drive. Grant the instructor download access and place the verified link here when the release is ready. On Android, download and open the APK and allow installation from the browser or file manager if prompted. Launch the app and use a demo account against the hosted API. The APK uses the hosted database, while the same-Wi-Fi demo uses its own database.
+Allow EAS to generate a release keystore for the first release, or select the existing release keystore if one is already configured for this Android package. Keep using the same signing key for subsequent APK updates. The production profile builds a signed, sideloadable APK without Metro. The build fails if its API URL is missing or does not point to a hosted HTTPS `/api` endpoint. Set the actual Render URL before building.
+
+Download the APK from Expo, upload it to Google Drive, and grant the instructor download access. Open the APK on Android and allow installation from the browser or file manager if prompted. Sign in with the same account on two devices to see the same tasks. Devices connect to the HTTPS API over Wi-Fi or mobile data, and Express reads and writes the shared SQLite file on the Render disk. Each account sees its own task list. For a signed-in Android user, offline changes are queued and synchronized when connectivity returns. For a cross-device check, create a task on phone A and tap **Refresh** on phone B while both are online.
 
 Before defense, verify task creation and editing, delete and undo, profile changes, and email reset using test accounts. Keep your SQLite inspection tool ready to open `backend/demo.sqlite` and explain the request path and query reduction.
 

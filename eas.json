@@ -6,6 +6,15 @@
       "android": {
         "buildType": "apk"
       }
+    },
+    "production": {
+      "distribution": "internal",
+      "environment": "production",
+      "developmentClient": false,
+      "credentialsSource": "remote",
+      "android": {
+        "buildType": "apk"
+      }
     }
   }
 }

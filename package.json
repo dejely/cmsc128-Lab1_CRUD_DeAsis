@@ -40,6 +40,7 @@
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
+    "eas-build-pre-install": "node ./scripts/check-release-api.cjs",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "web:build": "expo export --platform web",
